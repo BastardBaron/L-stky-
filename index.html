@@ -1,0 +1,1119 @@
+<!DOCTYPE html>
+<html lang="sk" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Kontrola lístkov – QR Skener</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#09090b">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="icon-192.png">
+    <meta name="mobile-web-app-capable" content="yes">
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <!-- SheetJS (xlsx) pre čítanie a export Excel/CSV súborov -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+    <!-- html5-qrcode pre skenovanie QR kódov kamerou -->
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* Prispôsobenie okna kamery z knižnice html5-qrcode */
+        #reader {
+            width: 100% !important;
+            border: none !important;
+            border-radius: 1rem;
+            overflow: hidden;
+            background: #09090b;
+        }
+        #reader video {
+            object-fit: cover !important;
+            border-radius: 1rem;
+        }
+        #reader__dashboard_section_csr,
+        #reader__dashboard_section_swaplink,
+        #reader__status_span {
+            display: none !important;
+        }
+        @keyframes pulsePop {
+            0% { transform: scale(0.95); opacity: 0.7; }
+            50% { transform: scale(1.02); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop {
+            animation: pulsePop 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+    </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen flex flex-col selection:bg-emerald-500 selection:text-white">
+
+    <!-- Horná lišta (Header) -->
+    <header class="bg-zinc-900/90 backdrop-blur-md border-b border-zinc-800 sticky top-0 z-30">
+        <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-emerald-600/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="font-bold text-base sm:text-lg leading-tight text-white">Kontrola lístkov</h1>
+                    <p id="header-subtitle" class="text-xs text-zinc-400">Žiadny zoznam nie je nahratý</p>
+                </div>
+            </div>
+
+            <!-- Rýchle počítadlo v hlavičke -->
+            <div id="header-counter" class="hidden flex items-center gap-2 bg-zinc-800/80 border border-zinc-700/70 px-3 py-1.5 rounded-xl">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span class="text-xs sm:text-sm font-semibold text-zinc-200">
+                    <span id="header-used" class="text-emerald-400 font-bold">0</span> / <span id="header-total">0</span>
+                </span>
+            </div>
+        </div>
+
+        <!-- Hlavná navigácia (2 veľké taby pre palec) -->
+        <nav class="max-w-3xl mx-auto px-4 pb-3 pt-1 grid grid-cols-2 gap-2">
+            <button id="tab-btn-scan" onclick="switchTab('scan')" class="flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold text-sm sm:text-base transition-all bg-emerald-600 text-white shadow-lg shadow-emerald-950/50">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" x2="17" y1="12" y2="12"/></svg>
+                Skenovanie
+            </button>
+            <button id="tab-btn-list" onclick="switchTab('list')" class="flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold text-sm sm:text-base transition-all bg-zinc-800 text-zinc-300 hover:bg-zinc-750">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+                Zoznam & Excel
+            </button>
+        </nav>
+    </header>
+
+    <!-- Hlavný obsah -->
+    <main class="flex-1 max-w-3xl w-full mx-auto px-4 py-4 flex flex-col gap-4">
+
+        <!-- Upozornenie ak ešte nie sú nahraté lístky (zobrazí sa v tabe Skenovanie) -->
+        <div id="no-data-banner" class="bg-amber-950/60 border border-amber-500/40 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div class="flex items-start gap-3">
+                <div class="p-2 rounded-xl bg-amber-500/20 text-amber-400 shrink-0 mt-0.5">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                </div>
+                <div>
+                    <h3 class="font-bold text-amber-200 text-sm sm:text-base">Zatiaľ nemáš nahratý zoznam lístkov</h3>
+                    <p class="text-xs sm:text-sm text-amber-200/80 mt-0.5">Nahraj Excel súbor alebo si jedným klikom načítaj ukážkový zoznam na vyskúšanie.</p>
+                </div>
+            </div>
+            <div class="flex gap-2 w-full sm:w-auto shrink-0">
+                <button onclick="switchTab('list')" class="flex-1 sm:flex-initial py-2.5 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs sm:text-sm transition">
+                    Nahrať Excel
+                </button>
+                <button onclick="loadDemoData()" class="flex-1 sm:flex-initial py-2.5 px-3.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold text-xs sm:text-sm border border-zinc-700 transition">
+                    Ukážkové dáta
+                </button>
+            </div>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- POHĽAD 1: SKENOVANIE                       -->
+        <!-- ========================================== -->
+        <section id="view-scan" class="flex flex-col gap-4">
+
+            <!-- VÝSLEDKOVÝ PANEL (Okamžitá vizuálna odozva po skene) -->
+            <div id="scan-result-card" class="rounded-2xl border-2 border-zinc-800 bg-zinc-900/90 p-5 text-center transition-all duration-200 shadow-xl">
+                <div id="scan-result-idle" class="py-3 flex flex-col items-center justify-center gap-2">
+                    <div class="w-12 h-12 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+                    </div>
+                    <p class="text-base sm:text-lg font-bold text-zinc-200">Pripravený na skenovanie</p>
+                    <p class="text-xs sm:text-sm text-zinc-400">Namier kameru na QR kód lístka alebo zadaj kód ručne nižšie</p>
+                </div>
+
+                <!-- Dynamický obsah výsledku (Platné / Použité / Neplatné) -->
+                <div id="scan-result-active" class="hidden flex-col items-center justify-center gap-3">
+                    <!-- Ikona stavu -->
+                    <div id="result-icon-wrapper" class="w-16 h-16 rounded-2xl flex items-center justify-center shadow-lg">
+                        <!-- SVG ikona sa vloží cez JS -->
+                    </div>
+
+                    <!-- Hlavný nadpis stavu -->
+                    <div>
+                        <h2 id="result-title" class="text-2xl sm:text-3xl font-black tracking-tight uppercase">PLATNÉ</h2>
+                        <p id="result-subtitle" class="text-sm sm:text-base font-medium opacity-95 mt-0.5">Lístok bol úspešne označený ako použitý</p>
+                    </div>
+
+                    <!-- Výrazný odznak kategórie lístka (Študent, Senior, Klasický, Mecenáš...) -->
+                    <div id="result-category-box" class="w-full max-w-md rounded-xl py-3 px-4 bg-black/25 border border-white/20 backdrop-blur-sm">
+                        <span class="block text-[11px] uppercase tracking-wider font-bold opacity-80">Kategória / Typ lístka</span>
+                        <span id="result-category" class="block text-2xl sm:text-3xl font-black tracking-wide mt-0.5">ŠTUDENT</span>
+                    </div>
+
+                    <!-- Detail kódu a času -->
+                    <div class="flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-mono bg-black/20 px-3.5 py-1.5 rounded-lg border border-white/15">
+                        <span>Kód: <strong id="result-code" class="font-bold">ABC-123</strong></span>
+                        <span id="result-time-sep">•</span>
+                        <span id="result-time">19:45:12</span>
+                    </div>
+
+                    <!-- Tlačidlo pre okamžité pokračovanie -->
+                    <button onclick="resetResultBanner()" class="mt-1 py-2 px-5 rounded-xl bg-black/30 hover:bg-black/45 border border-white/25 text-white font-bold text-xs sm:text-sm transition">
+                        Pripraviť na ďalší lístok
+                    </button>
+                </div>
+            </div>
+
+            <!-- KAMERA PRE SKENOVANIE -->
+            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col gap-3 shadow-lg">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <span id="cam-status-dot" class="w-2.5 h-2.5 rounded-full bg-zinc-600"></span>
+                        <span id="cam-status-text" class="text-sm font-semibold text-zinc-300">Kamera je vypnutá</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <!-- Prepínač zvuku -->
+                        <button id="btn-sound-toggle" onclick="toggleSound()" title="Zapnúť/Vypnúť zvukové signály" class="p-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition">
+                            <svg id="icon-sound-on" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                            <svg id="icon-sound-off" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-zinc-500 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                        </button>
+                        <!-- Tlačidlo Zapnúť / Vypnúť kameru -->
+                        <button id="btn-camera-toggle" onclick="toggleCamera()" class="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center gap-2 shadow-md transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                            <span id="btn-camera-text">Spustiť kameru</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Výber kamery (ak má zariadenie viacero kamier) -->
+                <div id="camera-select-wrapper" class="hidden">
+                    <select id="camera-select" onchange="switchCameraDevice()" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-sm text-zinc-200 focus:outline-none focus:border-emerald-500">
+                    </select>
+                </div>
+
+                <!-- Kontajner pre video kamery -->
+                <div class="relative w-full min-h-[240px] sm:min-h-[300px] bg-zinc-950 rounded-2xl border border-zinc-800 flex items-center justify-center overflow-hidden">
+                    <div id="reader" class="w-full"></div>
+                    <div id="camera-placeholder" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
+                        <div class="w-14 h-14 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500 mb-3">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                        </div>
+                        <p class="text-sm font-medium text-zinc-400">Klikni na <span class="text-emerald-400 font-semibold">Spustiť kameru</span> pre skenovanie QR kódov</p>
+                        <p id="camera-error-msg" class="text-xs text-red-400 mt-2 hidden max-w-xs"></p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RUČNÉ ZADANIE KÓDU (Záložné riešenie / Testovanie) -->
+            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 shadow-lg">
+                <label for="manual-code-input" class="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">
+                    Ručné overenie kódu (ak je QR kód poškodený)
+                </label>
+                <form onsubmit="handleManualSubmit(event)" class="flex gap-2">
+                    <input type="text" id="manual-code-input" placeholder="Zadaj kód lístka zo stĺpca A..." autocomplete="off" class="flex-1 bg-zinc-950 border border-zinc-700 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl px-4 py-3 text-base text-white placeholder-zinc-500 outline-none">
+                    <button type="submit" class="py-3 px-5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-sm sm:text-base transition shrink-0">
+                        Overiť
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- POHĽAD 2: ZOZNAM A NAHRATIE EXCELU         -->
+        <!-- ========================================== -->
+        <section id="view-list" class="hidden flex-col gap-4">
+
+            <!-- 1. Nahratie Excelu / CSV -->
+            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 sm:p-5 flex flex-col gap-4 shadow-lg">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-base sm:text-lg font-bold text-white">1. Nahrať zoznam lístkov (Excel / CSV)</h2>
+                        <p class="text-xs sm:text-sm text-zinc-400 mt-0.5">
+                            <strong class="text-zinc-200">Stĺpec A:</strong> Kód lístka &nbsp;|&nbsp; <strong class="text-zinc-200">Stĺpec B:</strong> Typ (Študent, Senior, Klasický, Mecenáš...)
+                        </p>
+                    </div>
+                    <button onclick="loadDemoData()" class="py-2 px-3.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-emerald-400 border border-zinc-700 font-semibold text-xs sm:text-sm transition self-start sm:self-auto shrink-0">
+                        + Načítať ukážkové dáta
+                    </button>
+                </div>
+
+                <!-- Dropzone pre súbor -->
+                <label id="drop-zone" for="file-input" class="border-2 border-dashed border-zinc-700 hover:border-emerald-500 bg-zinc-950/60 hover:bg-zinc-950 rounded-2xl p-6 text-center cursor-pointer transition flex flex-col items-center justify-center gap-2">
+                    <div class="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    </div>
+                    <span class="text-sm sm:text-base font-bold text-zinc-200">Klikni pre výber súboru alebo ho sem pretiahni</span>
+                    <span class="text-xs text-zinc-500">Podporované formáty: .xlsx, .xls, .csv</span>
+                    <input type="file" id="file-input" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleFileUpload(event)">
+                </label>
+
+                <!-- Voľba hlavičky -->
+                <div class="flex items-center justify-between flex-wrap gap-2 pt-1">
+                    <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                        <input type="checkbox" id="has-header-checkbox" checked class="w-4 h-4 rounded accent-emerald-500 bg-zinc-800 border-zinc-600">
+                        <span class="text-xs sm:text-sm text-zinc-300">Preskočiť prvý riadok (ak obsahuje názvy stĺpcov)</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- 2. Štatistiky a prehľad kategórií -->
+            <div id="stats-section" class="hidden flex-col gap-3">
+                <div class="grid grid-cols-3 gap-2.5">
+                    <div class="bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5 text-center">
+                        <span class="block text-xs text-zinc-400 font-medium">Celkom</span>
+                        <span id="stat-total" class="block text-2xl sm:text-3xl font-black text-white mt-0.5">0</span>
+                    </div>
+                    <div class="bg-emerald-950/40 border border-emerald-500/30 rounded-2xl p-3.5 text-center">
+                        <span class="block text-xs text-emerald-300 font-medium">Vybavené</span>
+                        <span id="stat-used" class="block text-2xl sm:text-3xl font-black text-emerald-400 mt-0.5">0</span>
+                    </div>
+                    <div class="bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5 text-center">
+                        <span class="block text-xs text-zinc-400 font-medium">Zostáva</span>
+                        <span id="stat-remaining" class="block text-2xl sm:text-3xl font-black text-amber-400 mt-0.5">0</span>
+                    </div>
+                </div>
+
+                <!-- Rozpis podľa kategórií zo stĺpca B -->
+                <div id="category-breakdown" class="bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5 flex flex-wrap gap-2">
+                    <!-- Dynamicky generované odznaky kategórií -->
+                </div>
+
+                <!-- Export a Vymazanie dát -->
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-zinc-900 border border-zinc-800 rounded-2xl p-3.5">
+                    <button onclick="exportToExcel()" class="flex-1 sm:flex-initial py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                        Stiahnuť stav do Excelu (.xlsx)
+                    </button>
+
+                    <button id="btn-clear-data" onclick="confirmClearData()" class="py-2.5 px-4 rounded-xl bg-red-950/60 hover:bg-red-900/70 text-red-300 border border-red-800/60 font-semibold text-xs sm:text-sm transition">
+                        Vymazať zoznam
+                    </button>
+                </div>
+            </div>
+
+            <!-- 3. Vyhľadávanie a zoznam lístkov -->
+            <div id="ticket-list-container" class="hidden bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col gap-3 shadow-lg">
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <input type="text" id="search-input" oninput="renderTicketList()" placeholder="Hľadať kód alebo kategóriu..." class="flex-1 bg-zinc-950 border border-zinc-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 outline-none">
+                    
+                    <div class="grid grid-cols-3 gap-1 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+                        <button id="filter-all" onclick="setFilter('all')" class="py-1.5 px-3 rounded-lg text-xs font-bold bg-zinc-800 text-white transition">Všetky</button>
+                        <button id="filter-unused" onclick="setFilter('unused')" class="py-1.5 px-3 rounded-lg text-xs font-bold text-zinc-400 hover:text-white transition">Nepoužité</button>
+                        <button id="filter-used" onclick="setFilter('used')" class="py-1.5 px-3 rounded-lg text-xs font-bold text-zinc-400 hover:text-white transition">Použité</button>
+                    </div>
+                </div>
+
+                <!-- Zoznam položiek -->
+                <div id="tickets-list-items" class="flex flex-col divide-y divide-zinc-800/80 max-h-[55vh] overflow-y-auto pr-1">
+                    <!-- Riadky lístkov -->
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Modálne okno pre potvrdenie vymazania (bez použitia window.confirm) -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-sm w-full p-5 shadow-2xl animate-pop">
+            <h3 class="text-lg font-bold text-white">Vymazať celý zoznam?</h3>
+            <p class="text-sm text-zinc-400 mt-1.5">Táto akcia odstráni všetky nahraté lístky aj históriu skenovania z pamäte prehliadača.</p>
+            <div class="flex gap-2.5 mt-5">
+                <button onclick="closeConfirmModal()" class="flex-1 py-2.5 px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold text-sm transition">
+                    Zrušiť
+                </button>
+                <button onclick="executeClearData()" class="flex-1 py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm transition">
+                    Áno, vymazať
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast notifikácia -->
+    <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-zinc-800 border border-zinc-700 text-white px-4 py-2.5 rounded-xl shadow-2xl text-sm font-semibold hidden items-center gap-2">
+        <span id="toast-message"></span>
+    </div>
+
+    <script>
+        // ==========================================
+        // STAV APLIKÁCIE A KONŠTANTY
+        // ==========================================
+        const STORAGE_KEY = 'kontrola_listkov_data_v1';
+        let tickets = []; // Pole objektov: { code: string, type: string, used: boolean, scannedAt: string | null }
+        let currentFilter = 'all';
+        let soundEnabled = true;
+
+        // Premenné pre kameru a skener
+        let html5QrCode = null;
+        let isScanning = false;
+        let availableCameras = [];
+        let selectedCameraId = null;
+
+        // Ochrana proti okamžitému dvojitému naskenovaniu toho istého kódu
+        let lastScannedCode = null;
+        let lastScannedTimestamp = 0;
+        const SCAN_COOLDOWN_MS = 2800;
+
+        // ==========================================
+        // INICIALIZÁCIA PO NAČÍTANÍ STRÁNKY
+        // ==========================================
+        window.addEventListener('DOMContentLoaded', () => {
+            loadFromStorage();
+            setupDragAndDrop();
+            updateUI();
+        });
+
+        function loadFromStorage() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed)) {
+                        tickets = parsed;
+                    }
+                }
+            } catch (e) {
+                console.error('Chyba pri čítaní localStorage:', e);
+            }
+        }
+
+        function saveToStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(tickets));
+            } catch (e) {
+                console.error('Chyba pri ukladaní do localStorage:', e);
+            }
+        }
+
+        // ==========================================
+        // NAVIGÁCIA MEDZI TABMI
+        // ==========================================
+        function switchTab(tab) {
+            const viewScan = document.getElementById('view-scan');
+            const viewList = document.getElementById('view-list');
+            const btnScan = document.getElementById('tab-btn-scan');
+            const btnList = document.getElementById('tab-btn-list');
+
+            if (tab === 'scan') {
+                viewScan.classList.remove('hidden');
+                viewScan.classList.add('flex');
+                viewList.classList.add('hidden');
+                viewList.classList.remove('flex');
+
+                btnScan.className = 'flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold text-sm sm:text-base transition-all bg-emerald-600 text-white shadow-lg shadow-emerald-950/50';
+                btnList.className = 'flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold text-sm sm:text-base transition-all bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
+            } else {
+                viewList.classList.remove('hidden');
+                viewList.classList.add('flex');
+                viewScan.classList.add('hidden');
+                viewScan.classList.remove('flex');
+
+                btnList.className = 'flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold text-sm sm:text-base transition-all bg-emerald-600 text-white shadow-lg shadow-emerald-950/50';
+                btnScan.className = 'flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold text-sm sm:text-base transition-all bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
+                
+                renderTicketList();
+            }
+        }
+
+        // ==========================================
+        // SPRACOVANIE EXCEL / CSV SÚBORU
+        // ==========================================
+        function setupDragAndDrop() {
+            const dropZone = document.getElementById('drop-zone');
+            if (!dropZone) return;
+
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                }, false);
+            });
+
+            ['dragenter', 'dragover'].forEach(eventName => {
+                dropZone.addEventListener(eventName, () => {
+                    dropZone.classList.add('border-emerald-500', 'bg-zinc-900');
+                }, false);
+            });
+
+            ['dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, () => {
+                    dropZone.classList.remove('border-emerald-500', 'bg-zinc-900');
+                }, false);
+            });
+
+            dropZone.addEventListener('drop', e => {
+                const files = e.dataTransfer.files;
+                if (files && files.length > 0) {
+                    processExcelFile(files[0]);
+                }
+            }, false);
+        }
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (file) {
+                processExcelFile(file);
+            }
+            event.target.value = ''; // Umožní nahrať ten istý súbor znova
+        }
+
+        function processExcelFile(file) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const firstSheetName = workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[firstSheetName];
+                    
+                    // Konverzia hárku na pole polí (riadky a stĺpce)
+                    const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+                    
+                    if (!rows || rows.length === 0) {
+                        showToast('Súbor je prázdny.');
+                        return;
+                    }
+
+                    const skipHeader = document.getElementById('has-header-checkbox').checked;
+                    const parsedTickets = [];
+                    const seenCodes = new Set();
+
+                    rows.forEach((row, index) => {
+                        if (!row || row.length === 0) return;
+
+                        const rawCode = String(row[0] !== undefined ? row[0] : '').trim();
+                        const rawType = String(row[1] !== undefined ? row[1] : '').trim();
+
+                        if (!rawCode) return;
+
+                        // Preskočiť prvý riadok ak je zaškrtnutá hlavička
+                        if (index === 0 && skipHeader) {
+                            return;
+                        }
+
+                        // Ak nie je zaškrtnutá hlavička, ale 1. riadok zjavne vyzerá ako hlavička, tiež ho inteligentne preskočíme
+                        if (index === 0 && !skipHeader) {
+                            const lower = rawCode.toLowerCase();
+                            if (['kód', 'kod', 'code', 'id', 'listok', 'lístok', 'qr'].includes(lower)) {
+                                return;
+                            }
+                        }
+
+                        const normalizedKey = rawCode.toLowerCase();
+                        if (!seenCodes.has(normalizedKey)) {
+                            seenCodes.add(normalizedKey);
+                            parsedTickets.push({
+                                code: rawCode,
+                                type: rawType || 'Klasický lístok',
+                                used: false,
+                                scannedAt: null
+                            });
+                        }
+                    });
+
+                    if (parsedTickets.length === 0) {
+                        showToast('V stĺpci A sa nenašli žiadne platné kódy.');
+                        return;
+                    }
+
+                    tickets = parsedTickets;
+                    saveToStorage();
+                    updateUI();
+                    showToast(`Úspešne načítaných ${tickets.length} lístkov!`);
+                    
+                    // Automaticky prepnúť na skenovanie, aby mohol používateľ hneď kontrolovať
+                    switchTab('scan');
+
+                } catch (err) {
+                    console.error(err);
+                    showToast('Nepodarilo sa prečítať súbor. Skontroluj formát Excelu.');
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function loadDemoData() {
+            tickets = [
+                { code: 'KOD-1001-A', type: 'Klasický lístok', used: false, scannedAt: null },
+                { code: 'KOD-1002-B', type: 'Študent', used: false, scannedAt: null },
+                { code: 'KOD-1003-C', type: 'Senior', used: false, scannedAt: null },
+                { code: 'KOD-1004-D', type: 'Mecenáš', used: false, scannedAt: null },
+                { code: 'VIP#2026*99', type: 'Mecenáš', used: false, scannedAt: null },
+                { code: 'STU-8842-X', type: 'Študent', used: false, scannedAt: null },
+                { code: 'SEN-4410-Z', type: 'Senior', used: true, scannedAt: '18:30:15' },
+                { code: 'KLASIK-777', type: 'Klasický lístok', used: false, scannedAt: null }
+            ];
+            saveToStorage();
+            updateUI();
+            showToast('Ukážkový zoznam (8 lístkov) bol načítaný.');
+        }
+
+        // ==========================================
+        // OVEROVANIE LÍSTKA (JADRO LOGIKY)
+        // ==========================================
+        function validateTicketCode(rawInput) {
+            const cleanCode = String(rawInput || '').trim();
+            if (!cleanCode) return;
+
+            // Ochrana pred opakovaným skenovaním toho istého QR kódu počas držania kamery
+            const now = Date.now();
+            if (lastScannedCode === cleanCode.toLowerCase() && (now - lastScannedTimestamp) < SCAN_COOLDOWN_MS) {
+                return;
+            }
+            lastScannedCode = cleanCode.toLowerCase();
+            lastScannedTimestamp = now;
+
+            // Vyhľadanie lístka v zozname (nerozlišujeme veľké a malé písmená pre istotu, ale zobrazíme originálny kód)
+            const ticket = tickets.find(t => t.code.toLowerCase() === cleanCode.toLowerCase());
+
+            if (!ticket) {
+                // NEPLATNÉ – Kód sa nenachádza v zozname
+                playFeedbackSound('invalid');
+                triggerVibration([250, 100, 250]);
+                showScanResult({
+                    status: 'invalid',
+                    code: cleanCode,
+                    type: 'Neznámy kód',
+                    time: getCurrentTimeString()
+                });
+                return;
+            }
+
+            if (ticket.used) {
+                // UŽ POUŽITÉ – Lístok už bol naskenovaný skôr
+                playFeedbackSound('used');
+                triggerVibration([150, 80, 150]);
+                showScanResult({
+                    status: 'used',
+                    code: ticket.code,
+                    type: ticket.type,
+                    time: ticket.scannedAt || 'skôr'
+                });
+                return;
+            }
+
+            // PLATNÉ – Lístok je v zozname a ešte nebol použitý
+            const timeStr = getCurrentTimeString();
+            ticket.used = true;
+            ticket.scannedAt = timeStr;
+            saveToStorage();
+            updateUI();
+
+            playFeedbackSound('valid');
+            triggerVibration([100]);
+            showScanResult({
+                status: 'valid',
+                code: ticket.code,
+                type: ticket.type,
+                time: timeStr
+            });
+        }
+
+        function handleManualSubmit(event) {
+            event.preventDefault();
+            const input = document.getElementById('manual-code-input');
+            const val = input.value;
+            if (val.trim()) {
+                // Pri ručnom zadaní obídeme cooldown, ak používateľ vedome klikne znova
+                lastScannedCode = null;
+                validateTicketCode(val);
+                input.value = '';
+            }
+        }
+
+        function showScanResult({ status, code, type, time }) {
+            const card = document.getElementById('scan-result-card');
+            const idleView = document.getElementById('scan-result-idle');
+            const activeView = document.getElementById('scan-result-active');
+            
+            const iconWrapper = document.getElementById('result-icon-wrapper');
+            const titleEl = document.getElementById('result-title');
+            const subtitleEl = document.getElementById('result-subtitle');
+            const categoryEl = document.getElementById('result-category');
+            const categoryBox = document.getElementById('result-category-box');
+            const codeEl = document.getElementById('result-code');
+            const timeEl = document.getElementById('result-time');
+
+            idleView.classList.add('hidden');
+            activeView.classList.remove('hidden');
+            activeView.classList.add('flex');
+
+            // Reštart animácie
+            card.classList.remove('animate-pop');
+            void card.offsetWidth;
+            card.classList.add('animate-pop');
+
+            codeEl.textContent = code;
+            categoryEl.textContent = type;
+
+            if (status === 'valid') {
+                card.className = 'rounded-2xl border-2 border-emerald-400 bg-emerald-600 text-white p-5 text-center transition-all duration-200 shadow-2xl shadow-emerald-950/80 animate-pop';
+                iconWrapper.className = 'w-16 h-16 rounded-2xl bg-white text-emerald-600 flex items-center justify-center shadow-lg';
+                iconWrapper.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="w-10 h-10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+                titleEl.textContent = 'PLATNÉ';
+                subtitleEl.textContent = 'Vstup povolený • Lístok bol odškrtnutý';
+                categoryBox.classList.remove('hidden');
+                timeEl.textContent = `Čas: ${time}`;
+            } else if (status === 'used') {
+                card.className = 'rounded-2xl border-2 border-amber-300 bg-amber-600 text-white p-5 text-center transition-all duration-200 shadow-2xl shadow-amber-950/80 animate-pop';
+                iconWrapper.className = 'w-16 h-16 rounded-2xl bg-white text-amber-600 flex items-center justify-center shadow-lg';
+                iconWrapper.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="w-10 h-10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
+                titleEl.textContent = 'UŽ POUŽITÉ!';
+                subtitleEl.textContent = `Pozor! Tento lístok už prešiel kontrolou o ${time}`;
+                categoryBox.classList.remove('hidden');
+                timeEl.textContent = `Prvý sken: ${time}`;
+            } else {
+                card.className = 'rounded-2xl border-2 border-red-300 bg-red-600 text-white p-5 text-center transition-all duration-200 shadow-2xl shadow-red-950/80 animate-pop';
+                iconWrapper.className = 'w-16 h-16 rounded-2xl bg-white text-red-600 flex items-center justify-center shadow-lg';
+                iconWrapper.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="w-10 h-10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+                titleEl.textContent = 'NEPLATNÉ';
+                subtitleEl.textContent = 'Tento kód sa v zozname lístkov nenachádza';
+                categoryBox.classList.add('hidden');
+                timeEl.textContent = `Čas: ${time}`;
+            }
+        }
+
+        function resetResultBanner() {
+            const card = document.getElementById('scan-result-card');
+            const idleView = document.getElementById('scan-result-idle');
+            const activeView = document.getElementById('scan-result-active');
+
+            card.className = 'rounded-2xl border-2 border-zinc-800 bg-zinc-900/90 p-5 text-center transition-all duration-200 shadow-xl';
+            activeView.classList.add('hidden');
+            activeView.classList.remove('flex');
+            idleView.classList.remove('hidden');
+            lastScannedCode = null;
+        }
+
+        // ==========================================
+        // KAMERA A QR SKENER (html5-qrcode)
+        // ==========================================
+        async function toggleCamera() {
+            if (isScanning) {
+                await stopCamera();
+            } else {
+                await startCamera();
+            }
+        }
+
+        async function startCamera() {
+            const errorMsg = document.getElementById('camera-error-msg');
+            errorMsg.classList.add('hidden');
+
+            try {
+                if (!html5QrCode) {
+                    html5QrCode = new Html5Qrcode("reader");
+                }
+
+                // Zistenie dostupných kamier
+                if (availableCameras.length === 0) {
+                    availableCameras = await Html5Qrcode.getCameras();
+                    populateCameraSelect(availableCameras);
+                }
+
+                const config = {
+                    fps: 12,
+                    qrbox: function(viewfinderWidth, viewfinderHeight) {
+                        const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+                        const boxSize = Math.floor(minEdge * 0.72);
+                        return { width: Math.max(180, boxSize), height: Math.max(180, boxSize) };
+                    },
+                    aspectRatio: 1.0
+                };
+
+                const cameraConstraint = selectedCameraId 
+                    ? { deviceId: { exact: selectedCameraId } } 
+                    : { facingMode: "environment" };
+
+                await html5QrCode.start(
+                    cameraConstraint,
+                    config,
+                    (decodedText) => {
+                        validateTicketCode(decodedText);
+                    },
+                    (errorMessage) => {
+                        // Ignorujeme bežné chyby hľadania rámca
+                    }
+                );
+
+                isScanning = true;
+                updateCameraUI(true);
+            } catch (err) {
+                console.error('Chyba kamery:', err);
+                isScanning = false;
+                updateCameraUI(false);
+                errorMsg.textContent = 'Nepodarilo sa spustiť kameru. Povoľ prístup ku kamere v prehliadači (vyžaduje HTTPS alebo localhost).';
+                errorMsg.classList.remove('hidden');
+            }
+        }
+
+        async function stopCamera() {
+            if (html5QrCode && isScanning) {
+                try {
+                    await html5QrCode.stop();
+                } catch (e) {
+                    console.error('Chyba pri zastavení kamery:', e);
+                }
+            }
+            isScanning = false;
+            updateCameraUI(false);
+        }
+
+        function populateCameraSelect(cameras) {
+            const wrapper = document.getElementById('camera-select-wrapper');
+            const select = document.getElementById('camera-select');
+            if (!cameras || cameras.length <= 1) {
+                wrapper.classList.add('hidden');
+                return;
+            }
+
+            select.innerHTML = '';
+            cameras.forEach((cam, idx) => {
+                const option = document.createElement('option');
+                option.value = cam.id;
+                option.textContent = cam.label || `Kamera ${idx + 1}`;
+                // Preferujeme zadnú kameru
+                if (cam.label && (cam.label.toLowerCase().includes('back') || cam.label.toLowerCase().includes('zadn') || cam.label.toLowerCase().includes('environment'))) {
+                    option.selected = true;
+                    selectedCameraId = cam.id;
+                }
+                select.appendChild(option);
+            });
+            wrapper.classList.remove('hidden');
+        }
+
+        async function switchCameraDevice() {
+            const select = document.getElementById('camera-select');
+            selectedCameraId = select.value;
+            if (isScanning) {
+                await stopCamera();
+                await startCamera();
+            }
+        }
+
+        function updateCameraUI(active) {
+            const btn = document.getElementById('btn-camera-toggle');
+            const btnText = document.getElementById('btn-camera-text');
+            const dot = document.getElementById('cam-status-dot');
+            const statusText = document.getElementById('cam-status-text');
+            const placeholder = document.getElementById('camera-placeholder');
+
+            if (active) {
+                btn.className = 'py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm flex items-center gap-2 shadow-md transition';
+                btnText.textContent = 'Zastaviť kameru';
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse';
+                statusText.textContent = 'Kamera aktívna – skenujem';
+                statusText.className = 'text-sm font-semibold text-emerald-400';
+                placeholder.classList.add('hidden');
+            } else {
+                btn.className = 'py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center gap-2 shadow-md transition';
+                btnText.textContent = 'Spustiť kameru';
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-zinc-600';
+                statusText.textContent = 'Kamera je vypnutá';
+                statusText.className = 'text-sm font-semibold text-zinc-400';
+                placeholder.classList.remove('hidden');
+            }
+        }
+
+        // ==========================================
+        // ZVUKOVÉ SIGNÁLY (Web Audio API) A VIBRÁCIE
+        // ==========================================
+        function toggleSound() {
+            soundEnabled = !soundEnabled;
+            document.getElementById('icon-sound-on').classList.toggle('hidden', !soundEnabled);
+            document.getElementById('icon-sound-off').classList.toggle('hidden', soundEnabled);
+            showToast(soundEnabled ? 'Zvukové signály zapnuté' : 'Zvukové signály vypnuté');
+        }
+
+        function playFeedbackSound(type) {
+            if (!soundEnabled) return;
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioCtx();
+                const now = ctx.currentTime;
+
+                if (type === 'valid') {
+                    // Príjemný dvojitý vzostupný tón (C6 -> E6)
+                    playTone(ctx, 1046.5, now, 0.11, 'sine', 0.25);
+                    playTone(ctx, 1318.5, now + 0.11, 0.18, 'sine', 0.25);
+                } else if (type === 'used') {
+                    // Dvojité varovné pípnutie strednej výšky
+                    playTone(ctx, 440, now, 0.14, 'triangle', 0.3);
+                    playTone(ctx, 440, now + 0.18, 0.16, 'triangle', 0.3);
+                } else {
+                    // Nízky chybový tón (bzučiak)
+                    playTone(ctx, 180, now, 0.35, 'sawtooth', 0.25);
+                }
+            } catch (e) {
+                // Prehliadač zablokoval zvuk pred interakciou
+            }
+        }
+
+        function playTone(ctx, freq, startTime, duration, waveType, volume) {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = waveType;
+            osc.frequency.setValueAtTime(freq, startTime);
+            
+            gain.gain.setValueAtTime(volume, startTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+
+            osc.start(startTime);
+            osc.stop(startTime + duration);
+        }
+
+        function triggerVibration(pattern) {
+            if (navigator.vibrate) {
+                navigator.vibrate(pattern);
+            }
+        }
+
+        // ==========================================
+        // AKTUALIZÁCIA UI, ŠTATISTÍK A ZOZNAMU
+        // ==========================================
+        function updateUI() {
+            const total = tickets.length;
+            const used = tickets.filter(t => t.used).length;
+            const remaining = total - used;
+
+            // Hlavička
+            const subtitle = document.getElementById('header-subtitle');
+            const headerCounter = document.getElementById('header-counter');
+            const noDataBanner = document.getElementById('no-data-banner');
+            const statsSection = document.getElementById('stats-section');
+            const listContainer = document.getElementById('ticket-list-container');
+
+            if (total === 0) {
+                subtitle.textContent = 'Žiadny zoznam nie je nahratý';
+                headerCounter.classList.add('hidden');
+                noDataBanner.classList.remove('hidden');
+                statsSection.classList.add('hidden');
+                statsSection.classList.remove('flex');
+                listContainer.classList.add('hidden');
+                listContainer.classList.remove('flex');
+                return;
+            }
+
+            subtitle.textContent = `Nahratých ${total} lístkov`;
+            headerCounter.classList.remove('hidden');
+            document.getElementById('header-used').textContent = used;
+            document.getElementById('header-total').textContent = total;
+
+            noDataBanner.classList.add('hidden');
+            statsSection.classList.remove('hidden');
+            statsSection.classList.add('flex');
+            listContainer.classList.remove('hidden');
+            listContainer.classList.add('flex');
+
+            // Štatistické karty
+            document.getElementById('stat-total').textContent = total;
+            document.getElementById('stat-used').textContent = used;
+            document.getElementById('stat-remaining').textContent = remaining;
+
+            // Rozpis podľa kategórií (Študent, Senior, Klasický, Mecenáš...)
+            renderCategoryBreakdown();
+            renderTicketList();
+        }
+
+        function renderCategoryBreakdown() {
+            const container = document.getElementById('category-breakdown');
+            const map = {};
+
+            tickets.forEach(t => {
+                const key = t.type || 'Ostatné';
+                if (!map[key]) {
+                    map[key] = { total: 0, used: 0 };
+                }
+                map[key].total++;
+                if (t.used) map[key].used++;
+            });
+
+            container.innerHTML = '';
+            Object.entries(map).forEach(([catName, counts]) => {
+                const badge = document.createElement('div');
+                badge.className = 'flex items-center gap-2 bg-zinc-950 border border-zinc-800 px-3 py-1.5 rounded-xl text-xs';
+                badge.innerHTML = `
+                    <span class="font-bold text-zinc-200">${escapeHtml(catName)}:</span>
+                    <span class="font-mono font-bold text-emerald-400">${counts.used}/${counts.total}</span>
+                `;
+                container.appendChild(badge);
+            });
+        }
+
+        function setFilter(filter) {
+            currentFilter = filter;
+            ['all', 'unused', 'used'].forEach(f => {
+                const btn = document.getElementById(`filter-${f}`);
+                if (f === filter) {
+                    btn.className = 'py-1.5 px-3 rounded-lg text-xs font-bold bg-zinc-800 text-white transition';
+                } else {
+                    btn.className = 'py-1.5 px-3 rounded-lg text-xs font-bold text-zinc-400 hover:text-white transition';
+                }
+            });
+            renderTicketList();
+        }
+
+        function renderTicketList() {
+            const container = document.getElementById('tickets-list-items');
+            const query = (document.getElementById('search-input').value || '').trim().toLowerCase();
+
+            const filtered = tickets.filter(t => {
+                if (currentFilter === 'used' && !t.used) return false;
+                if (currentFilter === 'unused' && t.used) return false;
+                if (query) {
+                    return t.code.toLowerCase().includes(query) || t.type.toLowerCase().includes(query);
+                }
+                return true;
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<div class="py-8 text-center text-sm text-zinc-500">Žiadne lístky nezodpovedajú filtru.</div>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map(t => {
+                const statusBadge = t.used
+                    ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Použité (${escapeHtml(t.scannedAt || '')})</span>`
+                    : `<span class="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold bg-zinc-800 text-zinc-400">Nepoužité</span>`;
+
+                const toggleBtnText = t.used ? 'Zrušiť' : 'Odškrtnúť';
+                const toggleBtnClass = t.used
+                    ? 'py-1.5 px-3 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition'
+                    : 'py-1.5 px-3 rounded-lg text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 transition';
+
+                return `
+                    <div class="py-3 flex items-center justify-between gap-3">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="font-mono font-bold text-sm sm:text-base text-white truncate">${escapeHtml(t.code)}</span>
+                                <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">${escapeHtml(t.type)}</span>
+                            </div>
+                            <div class="mt-1">
+                                ${statusBadge}
+                            </div>
+                        </div>
+                        <button onclick="toggleTicketManual('${escapeJsAttr(t.code)}')" class="${toggleBtnClass} shrink-0">
+                            ${toggleBtnText}
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function toggleTicketManual(code) {
+            const ticket = tickets.find(t => t.code === code);
+            if (!ticket) return;
+
+            ticket.used = !ticket.used;
+            ticket.scannedAt = ticket.used ? getCurrentTimeString() : null;
+            saveToStorage();
+            updateUI();
+            showToast(ticket.used ? `Lístok ${ticket.code} označený ako použitý.` : `Lístok ${ticket.code} vrátený medzi nepoužité.`);
+        }
+
+        // ==========================================
+        // EXPORT DO EXCELU A VYMAZANIE DÁT
+        // ==========================================
+        function exportToExcel() {
+            if (tickets.length === 0) return;
+
+            const exportRows = [
+                ['Kód lístka', 'Typ lístka', 'Stav', 'Čas kontroly']
+            ];
+
+            tickets.forEach(t => {
+                exportRows.push([
+                    t.code,
+                    t.type,
+                    t.used ? 'Použité' : 'Nepoužité',
+                    t.scannedAt || ''
+                ]);
+            });
+
+            const ws = XLSX.utils.aoa_to_sheet(exportRows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Kontrola lístkov');
+
+            const dateStr = new Date().toISOString().slice(0, 10);
+            XLSX.writeFile(wb, `kontrola_listkov_${dateStr}.xlsx`);
+            showToast('Excel súbor bol stiahnutý.');
+        }
+
+        function confirmClearData() {
+            const modal = document.getElementById('confirm-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeConfirmModal() {
+            const modal = document.getElementById('confirm-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function executeClearData() {
+            tickets = [];
+            localStorage.removeItem(STORAGE_KEY);
+            resetResultBanner();
+            updateUI();
+            closeConfirmModal();
+            showToast('Všetky dáta boli vymazané.');
+        }
+
+        // ==========================================
+        // POMOCNÉ FUNKCIE
+        // ==========================================
+        function getCurrentTimeString() {
+            const now = new Date();
+            return now.toTimeString().slice(0, 8);
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            const msgEl = document.getElementById('toast-message');
+            msgEl.textContent = message;
+            toast.classList.remove('hidden');
+            toast.classList.add('flex');
+
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => {
+                toast.classList.add('hidden');
+                toast.classList.remove('flex');
+            }, 2800);
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function escapeJsAttr(str) {
+            return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        }
+    </script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function () {
+                navigator.serviceWorker.register('sw.js').catch(function (e) { console.error('SW chyba:', e); });
+            });
+        }
+    </script>
+</body>
+</html>
